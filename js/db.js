@@ -1,4 +1,4 @@
-// Cihazdaki küçük anahtar-değer deposu (IndexedDB). Sadece şifreli veri ve ayarlar burada durur.
+// Small key-value store on the device (IndexedDB). Only encrypted data and settings live here.
 
 let dbName = 'kasa';
 let dbPromise = null;

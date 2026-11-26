@@ -1,5 +1,5 @@
-// Arama motoru: Türkçe karakterlerden bağımsız, yazım hatasına dayanıklı, eş anlamlı kelimeleri tanıyan,
-// tamamen cihazda çalışan bir puanlama. Gizli alanlar (şifre, PIN, 2FA) asla dizine girmez.
+// Search engine: Turkish-character insensitive, typo tolerant, aware of related words,
+// scored entirely on the device. Secret fields (password, PIN, 2FA) are never indexed.
 
 import { TYPES } from './types.js';
 
@@ -16,7 +16,7 @@ export function norm(s) {
 export function tokenize(s) {
   const n = norm(s);
   const out = n.split(/[^a-z0-9]+/).filter(Boolean);
-  // "Wi-Fi" → "wifi", "e-posta" → "eposta", "turk.net" → "turknet"
+  // "Wi-Fi" -> "wifi", "e-posta" -> "eposta", "turk.net" -> "turknet"
   for (const word of n.split(/\s+/)) {
     if (/[a-z0-9][-._'][a-z0-9]/.test(word)) {
       const joined = word.replace(/[^a-z0-9]/g, '');
@@ -30,7 +30,7 @@ export function normTag(s) {
   return String(s || '').trim().replace(/^#+/, '').toLocaleLowerCase('tr').replace(/\s+/g, ' ').slice(0, 40);
 }
 
-// Birbirini çağıran kelimeler: "internet" yazınca modem/wifi kayıtları da gelir.
+// Related word groups: searching "internet" also finds modem / wifi records.
 const GROUPS = [
   ['internet', 'modem', 'wifi', 'kablosuz', 'router', 'fiber', 'adsl', 'vdsl', 'superonline', 'turknet', 'ttnet', 'telekom', 'millenicom', 'kablonet'],
   ['banka', 'iban', 'havale', 'eft', 'ziraat', 'garanti', 'akbank', 'isbank', 'yapikredi', 'vakifbank', 'halkbank', 'qnb', 'enpara', 'denizbank', 'teb', 'ing', 'papara', 'kuveyt'],
@@ -61,7 +61,7 @@ for (const group of GROUPS) {
   }
 }
 
-// "internet" → grup; "interneti", "bankasi" gibi ekli hâller ve yarım yazılmış "bank" da gruba bağlanır.
+// Exact word -> its group; suffixed forms ("interneti", "bankasi") and prefixes ("bank") also map to the group.
 function synonymsOf(q) {
   if (SYN.has(q)) return SYN.get(q);
   const out = new Set();
@@ -76,7 +76,7 @@ function synonymsOf(q) {
   return out;
 }
 
-// Benzerlik önerilerinde anlamsız kalan genel kelimeler
+// Generic words that carry no meaning for similarity suggestions
 const STOP = new Set([
   've', 'ile', 'icin', 'bir', 'bu', 'su', 'da', 'de', 'mi', 'ne', 'ama', 'veya', 'gibi', 'olan', 'cok',
   'the', 'and', 'of', 'com', 'www', 'http', 'https', 'net', 'org', 'tr', 'html', 'login',
@@ -104,7 +104,7 @@ export function buildIndex(records) {
   });
 }
 
-// Kısıtlı Damerau-Levenshtein mesafesi; sınırı aşınca erken çıkar.
+// Restricted Damerau-Levenshtein distance with early exit past the limit.
 function distance(a, b, max) {
   const n = a.length;
   const m = b.length;
@@ -131,7 +131,7 @@ function distance(a, b, max) {
 function isClose(q, t) {
   const max = q.length >= 7 ? 2 : 1;
   if (distance(q, t, max) <= max) return true;
-  // Yazarken: "netlfi" → "netflix"
+  // While typing: "netlfi" -> "netflix"
   return t.length > q.length && distance(q, t.slice(0, q.length), max) <= max;
 }
 
@@ -198,7 +198,7 @@ export function search(index, query, { limit = 200 } = {}) {
   return { results: results.slice(0, limit), partial };
 }
 
-// Bir kayda benzeyen kayıtlar (ortak kelime, etiket ya da eş anlamlı kelime).
+// Records similar to a record (shared words, tags or related words).
 export function similar(index, rec, { exclude = new Set(), limit = 4 } = {}) {
   const me = index.find((e) => e.r.id === rec.id);
   if (!me) return [];

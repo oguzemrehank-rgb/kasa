@@ -1,14 +1,16 @@
-// Uygulama dosyalarını önbelleğe alır: internet yokken de Kasa açılır.
-// Önce ağdan güncel sürüm denenir, olmazsa önbellek kullanılır. GitHub API'sine dokunmaz.
+// Caches the app files so Kasa opens without internet.
+// Network first for the latest version, cache as fallback. Never touches the GitHub API.
 
-const CACHE = 'kasa-v1';
+const CACHE = 'kasa-v2';
 const ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
   './css/app.css',
   './js/app.js',
+  './js/bio.js',
   './js/crypto.js',
+  './js/importer.js',
   './js/db.js',
   './js/gen.js',
   './js/github.js',

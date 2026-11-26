@@ -1,4 +1,4 @@
-// Kasa arayüzü: kurulum, kilit ekranı, liste, kayıt detayı, düzenleme, ayarlar.
+// Kasa UI: setup, lock screen, list, record detail, editing, settings.
 
 import { h, icon, uid, fmtDate, fmtRel, fmtSize, download } from './util.js';
 import { toast, modal, closeDialogs, confirmBox, promptBox, copyText, iconBtn, busy, prefs } from './ui.js';
@@ -8,8 +8,11 @@ import { buildIndex, search, similar, normTag } from './search.js';
 import { generate, strength } from './gen.js';
 import { parseOtp, totpCode, secondsLeft } from './totp.js';
 import { WrongSecretError, isRecoveryKeyShape } from './crypto.js';
+import * as bio from './bio.js';
+import { parseLogins, toRecords, guessTag } from './importer.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
+const BACKUP_DAYS = 30;
 const app = document.getElementById('app');
 const ui = { tab: 'B', query: '', tag: null, setup: null, unlockMode: 'password', mainScroll: 0 };
 let view = { name: '', refresh: null, guard: false };
@@ -29,7 +32,7 @@ store.on((ev) => {
   }
 });
 
-// ---------------------------------------------------------------- yönlendirme
+// ---------------------------------------------------------------- routing
 
 function go(path, replace = false, extra = {}) {
   if (view.name === 'main') ui.mainScroll = window.scrollY;
@@ -44,9 +47,28 @@ function goBack() {
   else go('', true);
 }
 
-window.addEventListener('popstate', () => {
+// Android back button on the edit screen: ask before throwing away unsaved changes.
+let skipLeaveGuard = false;
+window.addEventListener('popstate', async () => {
+  if (!skipLeaveGuard && view.name === 'edit' && view.dirty && view.dirty()) {
+    history.pushState(view.state, '', view.url); // stay on the edit screen for now
+    const ok = await confirmBox('Kaydedilmemiş değişiklikler silinecek.', { title: 'Çıkılsın mı?', ok: 'Çık', danger: true });
+    if (ok) {
+      skipLeaveGuard = true;
+      history.back();
+    }
+    return;
+  }
+  skipLeaveGuard = false;
   closeDialogs();
   route();
+});
+
+window.addEventListener('beforeunload', (e) => {
+  if (view.name === 'edit' && view.dirty && view.dirty()) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
 });
 
 function runCleanup() {
@@ -68,11 +90,12 @@ function route() {
   if (a === 'settings' && b === 'password') return viewPassword(c === 'forced');
   if (a === 'settings') return viewSettings();
   if (a === 'trash') return viewTrash();
+  if (a === 'health') return viewHealth();
   return viewMain();
 }
 
-function mount(name, el, { refresh = null, guard = false, scroll = true } = {}) {
-  view = { name, refresh, guard };
+function mount(name, el, { refresh = null, guard = false, scroll = true, dirty = null } = {}) {
+  view = { name, refresh, guard, dirty, url: location.hash, state: history.state };
   app.replaceChildren(el);
   if (scroll) window.scrollTo(0, name === 'main' ? ui.mainScroll : 0);
 }
@@ -90,7 +113,7 @@ function scheduleRefresh() {
   });
 }
 
-// ---------------------------------------------------------------- ortak parçalar
+// ---------------------------------------------------------------- shared pieces
 
 function logo(size = '') {
   return h('span', { class: ('logo ' + size).trim() }, icon('lock'));
@@ -241,6 +264,7 @@ function itemRow(r, showStage) {
       h('span', { class: 'item-title', text: r.title || '(başlıksız)' }),
       sub ? h('span', { class: 'item-sub', text: sub }) : null),
     h('span', { class: 'item-meta' },
+      r.fav ? icon('star', 'sm fav') : null,
       showStage && r.stage === 'A' ? h('span', { class: 'pill pill-a', text: 'Onay bekliyor' }) : null,
       !showStage && r.stage === 'A' ? h('span', { class: 'small', text: fmtRel(r.createdAt) }) : null,
       (r.fields || []).some((f) => f.kind === 'totp' && f.value) ? icon('clock', 'sm') : null,
@@ -256,7 +280,7 @@ function miniRow(o, action) {
     action);
 }
 
-// ---------------------------------------------------------------- kurulum
+// ---------------------------------------------------------------- setup
 
 function viewSetup() {
   const s = ui.setup || (ui.setup = {
@@ -451,7 +475,7 @@ function setupJoin(s) {
   ];
 }
 
-// ---------------------------------------------------------------- kilit ekranı
+// ---------------------------------------------------------------- lock screen
 
 function viewLock() {
   const mode = ui.unlockMode;
@@ -491,20 +515,50 @@ function viewLock() {
   }
 
   const conn = store.connection();
+  const bioSlot = h('div');
   const page = h('main', { class: 'page narrow' },
     h('div', { class: 'hero' }, logo('xl'),
       h('h1', { class: 'hero-title', text: 'Kasa kilitli' }),
       h('p', { class: 'lead', text: mode === 'recovery' ? 'Kurtarma anahtarını gir.' : 'Devam etmek için ana şifreni gir.' })),
+    bioSlot,
     field.wrap, err, btn,
     h('div', { class: 'center' },
       h('button', { class: 'linkbtn', type: 'button', onclick: () => { ui.unlockMode = mode === 'recovery' ? 'password' : 'recovery'; viewLock(); } },
         mode === 'recovery' ? 'Ana şifreyle aç' : 'Ana şifreyi unuttum: kurtarma anahtarıyla aç')),
     conn ? h('p', { class: 'foot-note', text: conn.demo ? 'Deneme modu (veriler sadece bu tarayıcıda)' : `GitHub: ${conn.owner}/${conn.repo}` }) : null);
   mount('lock', page);
-  setTimeout(() => field.input.focus(), 60);
+
+  if (mode === 'password' && bio.supported()) {
+    bio.isEnabled().then((on) => {
+      if (!on || view.name !== 'lock') {
+        setTimeout(() => field.input.focus(), 60);
+        return;
+      }
+      const bioBtn = h('button', { class: 'btn primary block', onclick: () => bioUnlock(bioBtn, err) }, icon('fingerprint'), 'Parmak iziyle aç');
+      bioSlot.append(bioBtn, h('p', { class: 'or', text: 'ya da ana şifreyle' }));
+      btn.classList.remove('primary');
+    });
+  } else {
+    setTimeout(() => field.input.focus(), 60);
+  }
 }
 
-// ---------------------------------------------------------------- ana liste
+async function bioUnlock(btn, err) {
+  err.textContent = '';
+  await busy(btn, async () => {
+    try {
+      const { key, box } = await bio.unlockKey();
+      await store.unlockWithKey(key, box);
+      route();
+    } catch (e) {
+      err.textContent = e instanceof WrongSecretError
+        ? 'Parmak izi anahtarı artık geçerli değil. Ana şifrenle aç ve Ayarlar\'dan yeniden kur.'
+        : e.message;
+    }
+  }, 'Doğrulanıyor…');
+}
+
+// ---------------------------------------------------------------- main list
 
 function viewMain() {
   const searchIn = h('input', {
@@ -526,7 +580,9 @@ function viewMain() {
   const tabsEl = h('div', { class: 'tabs', role: 'tablist' });
   const chipsEl = h('div', { class: 'chips' });
   const infoEl = h('div', { class: 'list-info' });
+  const bulkEl = h('div', { class: 'bulk' });
   const listEl = h('div', { class: 'list' });
+  const reminderEl = h('div');
 
   function tabBtn(key, label, n) {
     const on = ui.tab === key;
@@ -543,9 +599,11 @@ function viewMain() {
     clearBtn.hidden = !ui.query;
     const q = ui.query.trim();
 
+    reminderEl.replaceChildren(...backupReminder(recs.length));
     if (q) {
       tabsEl.hidden = true;
       chipsEl.hidden = true;
+      bulkEl.replaceChildren();
       const { results, partial } = search(idx(), q);
       infoEl.textContent = results.length ? `${results.length} sonuç${partial ? ' · tüm kelimeleri içeren yok, yakın sonuçlar' : ''}` : '';
       listEl.replaceChildren(...(results.length
@@ -570,8 +628,18 @@ function viewMain() {
     let list = ui.tag ? pool.filter((r) => (r.tags || []).includes(ui.tag)) : pool;
     list = ui.tab === 'A'
       ? list.sort((a, b) => b.createdAt - a.createdAt)
-      : list.sort((a, b) => (a.title || '').localeCompare(b.title || '', 'tr'));
+      : list.sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || (a.title || '').localeCompare(b.title || '', 'tr'));
     infoEl.textContent = '';
+    bulkEl.replaceChildren();
+    if (ui.tab === 'A' && list.length > 1) {
+      const ids = list.map((r) => r.id);
+      bulkEl.append(h('button', { class: 'btn sm ghost', onclick: async () => {
+        const msg = `${ids.length} kayıt${ui.tag ? ` (#${ui.tag})` : ''} açıklama yazılmadan kasaya taşınsın mı? İstersen sonra tek tek düzenleyebilirsin.`;
+        if (!(await confirmBox(msg, { title: 'Toplu onay', ok: `${ids.length} kaydı onayla` }))) return;
+        const n = store.approveMany(ids);
+        toast(`${n} kayıt kasaya taşındı`);
+      } }, icon('checkCircle', 'sm'), ui.tag ? `#${ui.tag} etiketindekileri onayla (${list.length})` : `Hepsini onayla (${list.length})`));
+    }
     listEl.replaceChildren(...(list.length ? list.map((r) => itemRow(r, false)) : [ui.tab === 'A'
       ? empty('inbox', 'Onay bekleyen kayıt yok', 'Yeni eklediğin bilgiler önce buraya düşer. Açıklamasını yazıp onayladığında kasaya geçer.')
       : empty('vault', 'Kasan henüz boş', 'Sağ alttaki + ile ilk bilgini ekle. Önce “Onay bekleyen”e düşer, onayladığında burada görünür.')]));
@@ -588,8 +656,9 @@ function viewMain() {
       ],
     }),
     h('main', { class: 'page' },
+      reminderEl,
       h('div', { class: 'search-wrap' }, icon('search'), searchIn, clearBtn),
-      tabsEl, chipsEl, infoEl, listEl),
+      tabsEl, chipsEl, infoEl, bulkEl, listEl),
     h('button', { class: 'fab', type: 'button', 'aria-label': 'Yeni kayıt', title: 'Yeni kayıt', onclick: openNewSheet }, icon('plus')));
   paint();
   mount('main', page, { refresh: paint });
@@ -603,7 +672,33 @@ function openNewSheet() {
   m = modal({ title: 'Ne eklemek istiyorsun?', body: grid, cls: 'sheet' });
 }
 
-// ---------------------------------------------------------------- kayıt detayı
+async function runBackup(withFiles) {
+  const blob = await store.exportBackup(withFiles);
+  download(blob, `kasa-yedek-${new Date().toISOString().slice(0, 10)}.json`);
+  store.markBackup();
+  toast('Şifreli yedek indirildi');
+}
+
+function backupReminder(count) {
+  if (!count) return [];
+  const { last, since } = store.backupInfo();
+  const days = Math.floor((Date.now() - since) / 86400000);
+  if (days < BACKUP_DAYS || Date.now() < prefs.get('backupSnooze', 0)) return [];
+  const text = last ? `Son yedeğin ${days} gün önce alındı.` : 'Henüz hiç yedek almadın.';
+  const btn = h('button', { class: 'btn sm primary', onclick: () => busy(btn, async () => {
+    try { await runBackup(false); } catch (e) { toast(e.message, 'error'); }
+  }, 'Hazırlanıyor…') }, icon('download', 'sm'), 'Şimdi yedek al');
+  const later = h('button', { class: 'btn sm ghost', onclick: () => {
+    prefs.set('backupSnooze', Date.now() + 7 * 86400000);
+    if (view.refresh) view.refresh();
+  } }, 'Sonra hatırlat');
+  return [h('div', { class: 'banner warn' }, icon('shield'),
+    h('div', { class: 'grow' },
+      h('p', { class: 'banner-text', text: `${text} Ayda bir şifreli yedek alıp bilgisayarında saklaman iyi olur.` }),
+      h('div', { class: 'row' }, btn, later)))];
+}
+
+// ---------------------------------------------------------------- record detail
 
 function viewDetail(id, isRefresh = false) {
   runCleanup();
@@ -625,7 +720,17 @@ function viewDetail(id, isRefresh = false) {
   if (r.stage === 'A') parts.push(approveCard(r));
 
   const fields = (r.fields || []).filter((f) => f.value);
-  if (fields.length) parts.push(h('section', { class: 'card' }, fields.map((f) => (f.kind === 'totp' ? totpRow(f) : fieldRow(f)))));
+  const health = passwordHealth();
+  const warnFor = (f) => {
+    if (f.kind !== 'secret' || !PW_LABEL.test(f.label)) return null;
+    const others = new Set((health.byValue.get(f.value) || []).map((x) => x.r.id));
+    others.delete(r.id);
+    const notes = [];
+    if (strength(f.value).score <= 1) notes.push('Zayıf şifre');
+    if (others.size) notes.push(`${others.size} kayıtta daha aynı şifre kullanılıyor`);
+    return notes.join(' · ') || null;
+  };
+  if (fields.length) parts.push(h('section', { class: 'card' }, fields.map((f) => (f.kind === 'totp' ? totpRow(f) : fieldRow(f, warnFor(f))))));
   if (r.stage !== 'A' && r.description) parts.push(card('Açıklama', h('p', { class: 'pre', text: r.description })));
   if (r.notes) parts.push(card('Notlar', h('p', { class: 'pre', text: r.notes })));
   if (r.stage !== 'A' && (r.tags || []).length) {
@@ -651,7 +756,13 @@ function viewDetail(id, isRefresh = false) {
     } }, icon('trash'), 'Sil')));
 
   const page = h('div', { class: 'shell' },
-    topbar({ back: true, title: T.label, actions: [iconBtn('edit', 'Düzenle', () => go('edit/' + r.id, false, { fromDetail: true }))] }),
+    topbar({ back: true, title: T.label, actions: [
+      iconBtn('star', r.fav ? 'Sık kullanılanlardan çıkar' : 'Sık kullanılanlara ekle', () => {
+        store.toggleFav(r.id);
+        toast(r.fav ? 'Sık kullanılanlara eklendi' : 'Sık kullanılanlardan çıkarıldı');
+      }, r.fav ? 'fav-on' : ''),
+      iconBtn('edit', 'Düzenle', () => go('edit/' + r.id, false, { fromDetail: true })),
+    ] }),
     h('main', { class: 'page' }, parts));
   mount('detail', page, { refresh: () => viewDetail(id, true), guard: true, scroll: !isRefresh });
 }
@@ -675,7 +786,27 @@ function approveCard(r) {
     h('div', { class: 'spacer' }), btn);
 }
 
-function fieldRow(f) {
+const PW_LABEL = /şifre|parola|password|pass/i;
+
+// Passwords in the vault (secret fields that look like passwords, not PIN/CVV).
+function passwordHealth() {
+  const items = [];
+  for (const r of store.live()) {
+    for (const f of r.fields || []) {
+      if (f.kind === 'secret' && f.value && PW_LABEL.test(f.label)) items.push({ r, f, s: strength(f.value) });
+    }
+  }
+  const byValue = new Map();
+  for (const it of items) {
+    if (!byValue.has(it.f.value)) byValue.set(it.f.value, []);
+    byValue.get(it.f.value).push(it);
+  }
+  const reused = [...byValue.values()].filter((g) => new Set(g.map((x) => x.r.id)).size > 1);
+  const weak = items.filter((x) => x.s.score <= 1);
+  return { items, reused, weak, byValue };
+}
+
+function fieldRow(f, warning = null) {
   const secret = f.kind === 'secret';
   let shown = !secret;
   const val = h('div', { class: 'f-value' + (secret ? ' mono' : '') });
@@ -691,7 +822,8 @@ function fieldRow(f) {
   paint();
   const url = f.kind === 'url' ? safeUrl(f.value) : null;
   return h('div', { class: 'field' },
-    h('div', { class: 'f-main' }, h('div', { class: 'f-label', text: f.label }), val),
+    h('div', { class: 'f-main' }, h('div', { class: 'f-label', text: f.label }), val,
+      warning ? h('div', { class: 'f-warn' }, icon('alert', 'sm'), warning) : null),
     h('div', { class: 'f-actions' },
       eye,
       url ? h('a', { class: 'icon-btn', href: url, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Siteyi aç', title: 'Siteyi aç' }, icon('external')) : null,
@@ -863,7 +995,7 @@ function showVersion(r, v) {
   });
 }
 
-// ---------------------------------------------------------------- ekleme / düzenleme
+// ---------------------------------------------------------------- add / edit
 
 function readQr() {
   return new Promise((resolve) => {
@@ -1031,8 +1163,10 @@ function viewEdit(id, newType) {
     };
   }
   const initial = JSON.stringify(payload());
+  let leaving = false;
 
   function leave(targetId) {
+    leaving = true;
     if (history.state && history.state.fromDetail) history.back();
     else if (targetId) go('r/' + targetId, true);
     else goBack();
@@ -1060,6 +1194,7 @@ function viewEdit(id, newType) {
       toast('Kaydedildi');
       leave(existing.id);
     } else {
+      leaving = true;
       const r = store.create(type, p);
       toast('Kaydedildi · onay bekleyenlere eklendi');
       go('r/' + r.id, true);
@@ -1080,11 +1215,11 @@ function viewEdit(id, newType) {
       h('div', { class: 'bottombar' },
         h('button', { class: 'btn', onclick: cancel }, 'Vazgeç'),
         h('button', { class: 'btn primary', onclick: save }, icon('check'), 'Kaydet'))));
-  mount('edit', page);
+  mount('edit', page, { dirty: () => !leaving && JSON.stringify(payload()) !== initial });
   if (isNew) setTimeout(() => titleIn.focus(), 80);
 }
 
-// ---------------------------------------------------------------- şifre üretici
+// ---------------------------------------------------------------- password generator
 
 function openGenerator(onUse) {
   const o = { length: 20, lower: true, upper: true, digits: true, symbols: true, avoidAmbiguous: true, ...prefs.get('gen', {}) };
@@ -1126,7 +1261,7 @@ function openGenerator(onUse) {
   });
 }
 
-// ---------------------------------------------------------------- ayarlar
+// ---------------------------------------------------------------- settings
 
 function viewSettings() {
   const conn = store.connection() || {};
@@ -1197,16 +1332,17 @@ function viewSettings() {
         select('autolock', 5, [[1, '1 dakika'], [5, '5 dakika'], [15, '15 dakika'], [30, '30 dakika']], 'Otomatik kilit'),
         select('clip', 30, [[15, '15 saniye'], [30, '30 saniye'], [60, '1 dakika'], [0, 'Kapalı']], 'Kopyalanan şifreyi panodan sil')),
 
+      healthCard(),
+
       card('Yedek',
         h('p', { class: 'small muted', text: 'Yedek dosyası da şifrelidir; açmak için ana şifren ya da kurtarma anahtarın gerekir.' }),
+        h('p', { class: 'small', text: store.backupInfo().last ? `Son yedek: ${fmtDate(store.backupInfo().last)}` : 'Henüz yedek alınmadı.' }),
         h('label', { class: 'check' }, withFiles, 'Dosyaları da yedeğe ekle (internet gerekir)'),
         h('div', { class: 'row' },
           h('button', { class: 'btn sm', onclick: async (e) => {
             await busy(e.currentTarget, async () => {
               try {
-                const blob = await store.exportBackup(withFiles.checked);
-                download(blob, `kasa-yedek-${new Date().toISOString().slice(0, 10)}.json`);
-                toast('Yedek indirildi');
+                await runBackup(withFiles.checked);
               } catch (err) {
                 toast(err.message, 'error');
               }
@@ -1215,6 +1351,8 @@ function viewSettings() {
           h('button', { class: 'btn sm', onclick: () => restoreIn.click() }, icon('upload', 'sm'), 'Yedekten geri yükle'),
           restoreIn)),
 
+      importCard(),
+
       card('Kayıtlar',
         h('p', { class: 'small muted', text: `${live.filter((r) => r.stage !== 'A').length} kayıt kasada, ${live.filter((r) => r.stage === 'A').length} kayıt onay bekliyor.` }),
         h('div', { class: 'row' },
@@ -1222,7 +1360,8 @@ function viewSettings() {
           store.DEMO ? h('button', { class: 'btn sm', onclick: () => { seedDemo(); toast('Örnek kayıtlar eklendi'); go('', true); } }, icon('spark', 'sm'), 'Örnek kayıtlar ekle') : null)),
 
       card('Bu cihaz',
-        h('p', { class: 'small muted', text: 'Bu cihazdaki şifreli kopya ve token silinir. GitHub\'daki kasan etkilenmez; tekrar bağlanabilirsin.' }),
+        bioSetting(),
+        h('p', { class: 'small muted', text: 'Bu cihazdan çıkarsan buradaki şifreli kopya ve token silinir. GitHub\'daki kasan etkilenmez; tekrar bağlanabilirsin.' }),
         h('button', { class: 'btn sm danger', onclick: async () => {
           const warn = store.state().pending ? '\n\nDİKKAT: GitHub\'a henüz gönderilmemiş değişiklikler var, bunlar kaybolur.' : '';
           if (!(await confirmBox('Bu cihazdaki kasa verisi silinsin mi?' + warn, { ok: 'Cihazdan çık', danger: true }))) return;
@@ -1232,6 +1371,147 @@ function viewSettings() {
 
       h('p', { class: 'foot-note', text: `Kasa ${VERSION}` })));
   mount('settings', page, { refresh: () => viewSettings(), guard: true, scroll: view.name !== 'settings' });
+}
+
+function healthCard() {
+  const { items, reused, weak } = passwordHealth();
+  const reusedCount = reused.reduce((n, g) => n + g.length, 0);
+  const ok = items.length && !weak.length && !reused.length;
+  return card('Şifre sağlığı',
+    h('p', { class: 'small ' + (ok ? 'ok-text' : 'muted'), text: items.length
+      ? (ok ? `${items.length} şifrenin hepsi sağlam.` : `${items.length} şifre · ${weak.length} zayıf · ${reusedCount} tekrar kullanılan`)
+      : 'Henüz şifre içeren kayıt yok.' }),
+    items.length ? h('button', { class: 'btn sm', onclick: () => go('health') }, icon('shield', 'sm'), 'Raporu aç') : null);
+}
+
+function viewHealth() {
+  const { items, reused, weak } = passwordHealth();
+  const strong = items.filter((x) => x.s.score >= 3).length;
+  const rowFor = (it, extra) => miniRow(it.r, h('span', { class: 'small muted', text: extra }));
+  const page = h('div', { class: 'shell' },
+    topbar({ back: true, title: 'Şifre sağlığı' }),
+    h('main', { class: 'page' },
+      h('div', { class: 'stats' },
+        h('div', { class: 'stat' }, h('strong', { text: items.length }), h('span', { text: 'şifre' })),
+        h('div', { class: 'stat good' }, h('strong', { text: strong }), h('span', { text: 'güçlü' })),
+        h('div', { class: 'stat bad' }, h('strong', { text: weak.length }), h('span', { text: 'zayıf' })),
+        h('div', { class: 'stat bad' }, h('strong', { text: reused.length }), h('span', { text: 'tekrar grubu' }))),
+      reused.length ? card('Aynı şifre birden fazla yerde',
+        h('p', { class: 'small muted', text: 'Bu hesaplardan biri ele geçirilirse diğerleri de tehlikeye girer. Her birine ayrı şifre üretmeni öneririm.' }),
+        reused.map((g, i) => h('div', { class: 'group' },
+          h('div', { class: 'group-title', text: `${i + 1}. şifre · ${new Set(g.map((x) => x.r.id)).size} kayıtta` }),
+          h('div', { class: 'mini-list' }, g.map((it) => rowFor(it, it.f.label)))))) : null,
+      weak.length ? card('Zayıf şifreler',
+        h('p', { class: 'small muted', text: 'Kısa ya da kolay tahmin edilen şifreler. Kaydı açıp Düzenle → zar simgesiyle güçlü bir şifre üretebilirsin.' }),
+        h('div', { class: 'mini-list' }, weak.map((it) => rowFor(it, it.s.label)))) : null,
+      !reused.length && !weak.length
+        ? empty('shield', items.length ? 'Her şey yolunda' : 'Henüz şifre yok', items.length ? 'Zayıf ya da tekrar kullanılan şifre bulunamadı.' : 'Şifre içeren kayıt eklediğinde burada analiz edilir.')
+        : null,
+      h('p', { class: 'foot-note', text: 'Bu analiz tamamen cihazında yapılır; şifrelerin hiçbir yere gönderilmez.' })));
+  mount('health', page, { refresh: () => viewHealth(), scroll: view.name !== 'health' });
+}
+
+function importCard() {
+  const picker = h('input', { type: 'file', accept: '.csv,text/csv', hidden: true });
+  picker.addEventListener('change', async () => {
+    const file = picker.files && picker.files[0];
+    picker.value = '';
+    if (!file) return;
+    let logins;
+    try {
+      logins = parseLogins(await file.text());
+    } catch (e) {
+      toast(e.message, 'error');
+      return;
+    }
+    openImport(file.name, logins);
+  });
+  return card('Şifreleri içe aktar',
+    h('p', { class: 'small muted', text: 'Chrome, Opera, Edge ya da Firefox\'tan dışa aktardığın şifre dosyasını (.csv) seç. Hepsi “Onay bekleyen”e düşer; kasada zaten olanlar atlanır.' }),
+    h('details', { class: 'help' },
+      h('summary', { text: 'Dosyayı nasıl alırım?' }),
+      h('ol', {},
+        h('li', {}, h('strong', { text: 'Chrome: ' }), 'adres çubuğuna ', h('code', { text: 'chrome://password-manager/settings' }), ' yaz → “Şifreleri dışa aktar” → Dışa aktar.'),
+        h('li', {}, h('strong', { text: 'Opera: ' }), 'adres çubuğuna ', h('code', { text: 'opera://settings/passwords' }), ' yaz → “Kayıtlı şifreler”in yanındaki ⋮ → “Şifreleri dışa aktar”.'),
+        h('li', {}, h('strong', { text: 'Edge: ' }), h('code', { text: 'edge://wallet/passwords' }), ' → ⋯ → “Parolaları dışa aktar”.'),
+        h('li', {}, h('strong', { text: 'Firefox: ' }), h('code', { text: 'about:logins' }), ' → ⋯ → “Girişleri dışa aktar”.'),
+        h('li', { text: 'Dosyayı burada seç. İçe aktardıktan sonra .csv dosyasını mutlaka sil: içinde şifrelerin şifresiz duruyor.' }))),
+    h('button', { class: 'btn sm', onclick: () => picker.click() }, icon('upload', 'sm'), 'Dosya seç (.csv)'),
+    picker);
+}
+
+function openImport(fileName, logins) {
+  const tagIn = h('input', { class: 'input', value: guessTag(fileName), autocapitalize: 'off', spellcheck: 'false' });
+  const preview = () => toRecords(logins, store.live(), normTag(tagIn.value));
+  const summary = h('p', { class: 'pre' });
+  const paint = () => {
+    const { records, duplicates } = preview();
+    summary.textContent = `${logins.length} kayıt bulundu.\n${records.length} yeni kayıt eklenecek${duplicates ? `, ${duplicates} tanesi kasada zaten olduğu için atlanacak` : ''}.`;
+    return records.length;
+  };
+  paint();
+  modal({
+    title: 'Şifreleri içe aktar',
+    body: [
+      summary,
+      h('label', { class: 'lbl', text: 'Hepsine eklenecek etiket' }), tagIn,
+      h('p', { class: 'hint', text: 'Etiket, içe aktarılanları “Onay bekleyen”de bulup topluca onaylamanı kolaylaştırır.' }),
+    ],
+    actions: [
+      { label: 'Vazgeç', cls: 'ghost', value: null },
+      { label: 'İçe aktar', cls: 'primary', icon: 'upload', onclick: (close) => {
+        const { records } = preview();
+        close();
+        if (!records.length) { toast('Eklenecek yeni kayıt yok'); return; }
+        const n = store.createMany(records);
+        ui.tab = 'A';
+        ui.tag = normTag(tagIn.value) || null;
+        ui.query = '';
+        ui.mainScroll = 0;
+        go('');
+        modal({
+          title: `${n} kayıt eklendi`,
+          body: h('div', { class: 'banner warn' }, icon('alert'),
+            h('span', { text: `Şimdi bilgisayarındaki “${fileName}” dosyasını sil ve çöp kutusunu da boşalt. O dosyada şifrelerin şifresiz duruyor.` })),
+          actions: [{ label: 'Tamam, sileceğim', cls: 'primary', value: true }],
+        });
+      } },
+    ],
+  });
+}
+
+function bioSetting() {
+  const slot = h('div', { class: 'setting-block' });
+  if (!bio.supported()) {
+    slot.append(h('p', { class: 'small muted', text: 'Bu tarayıcı parmak iziyle açmayı desteklemiyor.' }));
+    return slot;
+  }
+  const paint = async () => {
+    const on = await bio.isEnabled();
+    const btn = h('button', { class: 'btn sm' + (on ? ' danger' : ' primary'), onclick: async () => {
+      if (on) {
+        await bio.disable();
+        toast('Parmak iziyle açma kapatıldı');
+        return paint();
+      }
+      await busy(btn, async () => {
+        try {
+          await bio.enable((key) => store.wrapDataKey(key));
+          toast('Parmak iziyle açma etkin');
+          await paint();
+        } catch (e) {
+          toast(e.message, 'error');
+        }
+      }, 'Bekleniyor…');
+    } }, icon('fingerprint', 'sm'), on ? 'Kapat' : 'Etkinleştir');
+    slot.replaceChildren(
+      h('div', { class: 'setting' },
+        h('div', {}, h('div', { text: 'Parmak iziyle açma' }),
+          h('div', { class: 'small muted', text: on ? 'Bu cihazda açık.' : 'Ana şifre yerine parmak izi ya da yüz tanıma.' })),
+        btn));
+  };
+  paint();
+  return slot;
 }
 
 function viewPassword(forced) {
@@ -1312,7 +1592,7 @@ function viewTrash() {
   mount('trash', page, { refresh: () => viewTrash(), scroll: view.name !== 'trash' });
 }
 
-// ---------------------------------------------------------------- deneme verisi (sadece ?demo)
+// ---------------------------------------------------------------- sample data (demo mode only)
 
 function seedDemo() {
   const F = (label, kind, value) => ({ id: uid(), label, kind, value });
@@ -1351,7 +1631,7 @@ function seedDemo() {
   add('note', { title: 'Kombi servisi', notes: 'Yetkili servis: 0 212 000 00 00\nYıllık bakım: Ekim', tags: ['ev'] }, false);
 }
 
-// ---------------------------------------------------------------- kilit, gizlilik, açılış
+// ---------------------------------------------------------------- auto-lock, privacy, boot
 
 let lastActive = Date.now();
 for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel']) {
@@ -1372,7 +1652,7 @@ function checkIdle() {
 setInterval(checkIdle, 10000);
 
 document.addEventListener('visibilitychange', () => {
-  // Uygulama değiştiricide içerik görünmesin
+  // Hide content in the app switcher
   document.body.classList.toggle('veil', document.hidden);
   if (!document.hidden) {
     checkIdle();

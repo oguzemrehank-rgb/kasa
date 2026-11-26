@@ -1,4 +1,4 @@
-// Ortak arayüz parçaları: bildirim, pencere, onay, kopyalama, ayarlar.
+// Shared UI pieces: toasts, dialogs, confirm, clipboard, preferences.
 
 import { h, icon } from './util.js';
 
@@ -12,7 +12,7 @@ export const prefs = {
     }
   },
   set(key, value) {
-    try { localStorage.setItem('kasa.' + key, JSON.stringify(value)); } catch { /* özel pencere */ }
+    try { localStorage.setItem('kasa.' + key, JSON.stringify(value)); } catch { /* private window */ }
   },
 };
 
@@ -21,7 +21,7 @@ export function iconBtn(name, label, onclick, cls = '') {
 }
 
 export function toast(msg, kind = '') {
-  // Açık bir pencere varsa bildirim onun üstünde görünsün diye içine eklenir.
+  // If a dialog is open, put the toast inside it so it shows above the dialog.
   const host = document.querySelector('dialog[open]') || document.body;
   let wrap = host.querySelector(':scope > .toasts');
   if (!wrap) {
@@ -44,7 +44,7 @@ export function modal({ title, body, actions = [], cls = '' }) {
   const close = (value) => {
     if (closed) return;
     closed = true;
-    try { dlg.close(); } catch { /* zaten kapalı */ }
+    try { dlg.close(); } catch { /* already closed */ }
     dlg.remove();
     resolveDone(value);
   };

@@ -8,6 +8,7 @@ Telefonda ve bilgisayarda açılır, internet yokken de çalışır.
 - **Akıllı arama:** Türkçe karakter ve yazım hatası fark etmez ("sifre" = "şifre", "netlfix" → Netflix). İlişkili kelimeleri de tanır ("internet" → modem, Wi-Fi, Superonline).
 - **İlişkilendirme:** Her kayıtta "Benzer olabilir" önerileri çıkar, istediğin kayıtları birbirine bağlayabilirsin.
 - **2 adımlı doğrulama kodları**, **dosya/fotoğraf ekleme**, **şifre üretici**, **şifreli yedek**, **değişiklik geçmişi**.
+- **Parmak iziyle açma** (cihaz başına), **Chrome / Opera / Edge / Firefox şifrelerini içe aktarma**, **sık kullanılanlar**, **şifre sağlığı raporu**, **yedek hatırlatıcısı**.
 
 ---
 
@@ -70,6 +71,10 @@ Sonra ekrana gelen **kurtarma anahtarını kâğıda yaz.** Ana şifreni unuturs
 ## Kullanım ipuçları
 
 - **Hızlı ekleme:** Sağ alttaki **+** ile ekle, ayrıntıları sonra onaylarken yaz.
+- **Tarayıcı şifrelerini aktarma:** Ayarlar → *Şifreleri içe aktar*. Chrome'da `chrome://password-manager/settings`, Opera'da `opera://settings/passwords` sayfasından dışa aktardığın .csv dosyasını seç. Kasada zaten olanlar atlanır, yeniler "Onay bekleyen"e düşer; oradan topluca onaylayabilirsin. **İşin bitince .csv dosyasını sil**, içinde şifreler şifresiz durur.
+- **Parmak iziyle açma:** Ayarlar → Bu cihaz → *Etkinleştir*. Her cihazda ayrı açılır; ana şifre her zaman çalışmaya devam eder.
+- **Sık kullanılanlar:** Kaydın sağ üstündeki yıldız. Yıldızlılar listenin en üstünde durur.
+- **Şifre sağlığı:** Ayarlar → *Şifre sağlığı*. Zayıf ve birden fazla hesapta kullanılan şifreleri gösterir (tamamen cihazda hesaplanır).
 - **Etiketler:** `#ev`, `#banka`, `#abonelik` gibi etiketler listede filtre olarak çıkar.
 - **2FA kodu:** Sitenin verdiği anahtarı (ya da `otpauth://` bağlantısını) yapıştır. Android'de QR kodun fotoğrafını da seçebilirsin.
 - **Geçmiş:** Her düzenlemede eski hali saklanır (son 15 sürüm) ve geri dönülebilir. Ayrıca GitHub'da her değişiklik ayrı bir commit olarak durur.
@@ -96,6 +101,8 @@ Sonra tarayıcıda `http://localhost:8765/?demo` adresini aç. Deneme modu GitHu
 | `js/search.js` | Arama motoru ve "benzer olabilir" önerileri |
 | `js/totp.js` | 2 adımlı doğrulama kodları |
 | `js/gen.js` | Şifre üretici ve şifre gücü ölçer |
+| `js/importer.js` | Tarayıcı şifre dosyalarını (.csv) içe aktarma |
+| `js/bio.js` | Parmak iziyle açma (WebAuthn PRF) |
 | `js/app.js` | Tüm ekranlar |
 | `sw.js` | İnternetsiz çalışma (önbellek) |
 

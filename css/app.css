@@ -80,7 +80,7 @@ h1, h2, h3 { line-height: 1.25; }
 .boot { padding: 48px 16px; text-align: center; color: var(--muted); }
 .offscreen { position: fixed; left: -9999px; top: 0; opacity: 0; }
 
-/* ---------- yerleşim ---------- */
+/* ---------- layout ---------- */
 .page { max-width: 760px; margin: 0 auto; padding: 12px 16px calc(112px + env(safe-area-inset-bottom)); }
 .page.narrow { max-width: 460px; padding-bottom: 40px; }
 .page.edit { padding-bottom: 24px; }
@@ -127,7 +127,7 @@ h1, h2, h3 { line-height: 1.25; }
 .error:empty { display: none; }
 .meta { color: var(--muted); font-size: 13px; margin: 18px 0 12px; }
 
-/* ---------- düğmeler ---------- */
+/* ---------- buttons ---------- */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 44px; padding: 10px 16px; border-radius: var(--radius-sm);
@@ -153,7 +153,7 @@ h1, h2, h3 { line-height: 1.25; }
 .spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* ---------- form ---------- */
+/* ---------- forms ---------- */
 .input {
   width: 100%; min-height: 46px; padding: 10px 12px;
   border: 1px solid var(--border); border-radius: var(--radius-sm);
@@ -195,7 +195,7 @@ details.help ol { margin: 10px 0 4px; padding-left: 20px; display: grid; gap: 6p
 .banner.warn { background: var(--warn-soft); }
 .banner.warn .ic { color: var(--warn); }
 
-/* ---------- arama, sekmeler, etiketler ---------- */
+/* ---------- search, tabs, tags ---------- */
 .search-wrap {
   display: flex; align-items: center; gap: 8px; padding: 0 4px 0 14px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); color: var(--muted);
@@ -223,7 +223,7 @@ details.help ol { margin: 10px 0 4px; padding-left: 20px; display: grid; gap: 6p
 .list-info { color: var(--muted); font-size: 13px; margin: 12px 2px 8px; }
 .list-info:empty { display: none; }
 
-/* ---------- liste ---------- */
+/* ---------- list ---------- */
 .list { display: flex; flex-direction: column; gap: 8px; }
 .item {
   display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 12px; text-align: left;
@@ -268,7 +268,7 @@ details.help ol { margin: 10px 0 4px; padding-left: 20px; display: grid; gap: 6p
 }
 .fab .ic { width: 28px; height: 28px; }
 
-/* ---------- eşitleme rozeti ---------- */
+/* ---------- sync badge ---------- */
 .sync {
   display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; margin-right: 2px;
   border: 1px solid var(--border); border-radius: 99px; background: var(--surface);
@@ -281,7 +281,7 @@ details.help ol { margin: 10px 0 4px; padding-left: 20px; display: grid; gap: 6p
 .sync.s-error, .sync.s-auth { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
 @media (max-width: 400px) { .bar .sync span { display: none; } .bar .sync { padding: 0 8px; } }
 
-/* ---------- kartlar ve detay ---------- */
+/* ---------- cards and detail ---------- */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px; }
 .card.flat { padding: 4px 14px; }
 .card-title { margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
@@ -323,7 +323,7 @@ details.help ol { margin: 10px 0 4px; padding-left: 20px; display: grid; gap: 6p
 .preview { display: block; max-width: 100%; max-height: 65vh; margin: 0 auto; border-radius: var(--radius-sm); }
 .v-title { margin: 8px 0 10px; }
 
-/* ---------- düzenleme ---------- */
+/* ---------- editing ---------- */
 .fe { padding: 10px 0; border-top: 1px solid var(--border); }
 .fe:first-child { border-top: 0; padding-top: 0; }
 .fe-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
@@ -346,7 +346,7 @@ details.help ol { margin: 10px 0 4px; padding-left: 20px; display: grid; gap: 6p
 }
 .bottombar .btn { flex: 1; }
 
-/* ---------- kurtarma anahtarı, üretici, ayarlar ---------- */
+/* ---------- recovery key, generator, settings ---------- */
 .rk {
   margin: 8px 0 10px; padding: 16px; text-align: center; font-size: 19px; font-weight: 700; letter-spacing: .04em;
   border: 2px dashed var(--border); border-radius: var(--radius); background: var(--surface-2);
@@ -367,7 +367,7 @@ input[type="range"] { width: 100%; accent-color: var(--primary); margin: 8px 0 4
 }
 .type-btn:hover { border-color: var(--primary); }
 
-/* ---------- pencereler ve bildirimler ---------- */
+/* ---------- dialogs and toasts ---------- */
 dialog.modal {
   width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 48px); padding: 0;
   border: 0; border-radius: 18px; background: var(--surface); color: var(--text);
@@ -399,6 +399,27 @@ dialog .toasts { bottom: calc(24px + env(safe-area-inset-bottom)); }
 .toast.error { background: var(--danger); color: #fff; }
 .toast.out { opacity: 0; transform: translateY(6px); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* ---------- v1.1: favorites, health, import, biometrics ---------- */
+.ic.fav, .fav-on .ic { color: #f5a524; fill: #f5a524; }
+.f-warn { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 13px; color: var(--warn); }
+.or { text-align: center; color: var(--muted); font-size: 13px; margin: 14px 0 10px; }
+.grow { flex: 1; min-width: 0; }
+.banner-text { margin: 0 0 8px; }
+.bulk:empty { display: none; }
+.bulk { margin: -2px 0 8px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 6px 0 14px; }
+.stat { display: flex; flex-direction: column; align-items: center; padding: 12px 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); text-align: center; }
+.stat strong { font-size: 24px; line-height: 1.1; }
+.stat span { font-size: 12px; color: var(--muted); }
+.stat.good strong { color: var(--ok); }
+.stat.bad strong { color: var(--danger); }
+.group { padding: 8px 0; border-top: 1px solid var(--border); }
+.group-title { font-size: 13px; font-weight: 700; margin-bottom: 2px; }
+.ok-text { color: var(--ok); }
+.setting-block { margin-bottom: 8px; }
+.setting-block .setting { margin-top: 0; }
+code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .92em; padding: 1px 5px; border-radius: 6px; background: var(--surface); overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }

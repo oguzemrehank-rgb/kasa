@@ -1,4 +1,4 @@
-// Küçük yardımcılar. Arayüz innerHTML kullanmaz: kullanıcı verisi her zaman düz metin olarak eklenir.
+// Small helpers. The UI never uses innerHTML: user data is always inserted as plain text.
 
 export function h(tag, props, ...children) {
   const el = document.createElement(tag);
@@ -70,6 +70,9 @@ const PATHS = {
   spark: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6',
   key: 'M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM10.8 12.2L20 3M16 7l3 3M14 9l2 2',
   logout: 'M15 4h4v16h-4M10 8l-4 4l4 4M6 12h11',
+  star: 'M12 3.5l2.6 5.3l5.9.9l-4.2 4.1l1 5.8L12 16.9l-5.3 2.7l1-5.8l-4.2-4.1l5.9-.9z',
+  fingerprint: 'M7.5 4.6A9 9 0 0 1 21 12v1M3 12a9 9 0 0 1 1.8-5.4M6 12a6 6 0 0 1 12 0v2.5c0 2.3-.5 4.3-1.5 6M9 12a3 3 0 0 1 6 0v2c0 3-.9 5.3-2.4 7M12 12v2.5c0 2.6-1 4.7-2.6 6.2M6 15.5c0 1.6-.4 3-1.1 4.2',
+  alert: 'M12 3l9.5 17h-19zM12 10v4M12 17.5h.01',
   dot: 'M12 12h.01',
 };
 

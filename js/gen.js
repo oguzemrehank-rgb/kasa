@@ -1,4 +1,4 @@
-// Şifre üretici ve şifre gücü ölçer.
+// Password generator and strength meter.
 
 const FULL = {
   lower: 'abcdefghijklmnopqrstuvwxyz',
@@ -9,7 +9,7 @@ const FULL = {
 const AMBIGUOUS = 'lIO01';
 
 function randInt(n) {
-  const limit = Math.floor(0x100000000 / n) * n; // eşit dağılım için reddetme örneklemesi
+  const limit = Math.floor(0x100000000 / n) * n; // rejection sampling for a uniform distribution
   const buf = new Uint32Array(1);
   let x;
   do {
@@ -29,7 +29,7 @@ export function generate({ length = 20, lower = true, upper = true, digits = tru
   }
   if (!sets.length) sets.push(FULL.lower);
   const all = sets.join('');
-  const out = sets.map((s) => s[randInt(s.length)]); // seçilen her türden en az bir karakter
+  const out = sets.map((s) => s[randInt(s.length)]); // at least one character from each selected set
   while (out.length < length) out.push(all[randInt(all.length)]);
   for (let i = out.length - 1; i > 0; i--) {
     const j = randInt(i + 1);
@@ -54,7 +54,7 @@ export function strength(pw) {
   const perChar = Math.log2(Math.max(pool, 2));
   let bits = pw.length * perChar;
   const lower = pw.toLocaleLowerCase('tr');
-  // Bilinen kelime/dizi neredeyse hiç güç katmaz; uzun bir cümlenin içinde geçmesi ise sorun değil.
+  // A known word/sequence adds almost no strength, but it is fine inside a long passphrase.
   for (const c of COMMON) if (lower.includes(c)) bits -= c.length * perChar - 4;
   if (/^(.)\1+$/.test(pw)) bits = Math.min(bits, 8);
   if (/(.)\1\1/.test(pw)) bits -= 8;

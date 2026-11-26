@@ -1,10 +1,10 @@
-// Şifreleme katmanı. Her şey tarayıcıda, Web Crypto ile yapılır; dışarıya düz metin çıkmaz.
+// Encryption layer. Everything runs in the browser with Web Crypto; no plaintext leaves the device.
 //
-//   Ana şifre ──PBKDF2-SHA256 (600.000 tur)──► KEK ──AES-GCM──► DEK'i sarar
-//   Kurtarma anahtarı ──PBKDF2──► KEK₂ ──AES-GCM──► aynı DEK'i sarar
-//   DEK (rastgele 256 bit) ──AES-256-GCM──► kasa verisi ve dosyalar
+//   master password --PBKDF2-SHA256 (600,000 rounds)--> KEK --AES-GCM--> wraps the DEK
+//   recovery key --PBKDF2--> KEK2 --AES-GCM--> wraps the same DEK
+//   DEK (random 256 bit) --AES-256-GCM--> vault data and files
 //
-// Ana şifre değişince sadece sarmalayan katman yenilenir; veri yeniden şifrelenmez.
+// Changing the master password only re-wraps the DEK; the data is not re-encrypted.
 
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -41,7 +41,7 @@ export function randomBytes(n) {
   return crypto.getRandomValues(new Uint8Array(n));
 }
 
-// Her şifreli parça amacına bağlanır (ör. bir dosyanın şifreli hali veri yerine kullanılamaz).
+// Each ciphertext is bound to its purpose (e.g. an encrypted file cannot be swapped in as vault data).
 const aad = (purpose) => te.encode('kasa/v1/' + purpose);
 
 async function deriveKek(secret, salt, iterations) {
@@ -74,7 +74,7 @@ export async function decryptBytes(key, box, purpose) {
   return new Uint8Array(pt);
 }
 
-// JSON.stringify çağrıdan hemen önce (senkron) çalışır: o anki verinin kopyası şifrelenir.
+// JSON.stringify runs synchronously at call time, so a snapshot of the current data is encrypted.
 export function encryptJSON(key, obj, purpose) {
   return encryptBytes(key, utf8(JSON.stringify(obj)), purpose);
 }
@@ -83,7 +83,7 @@ export async function decryptJSON(key, box, purpose) {
   return JSON.parse(fromUtf8(await decryptBytes(key, box, purpose)));
 }
 
-// Dosyalar için ikili biçim: [12 bayt IV][şifreli veri + etiket]
+// Binary format for files: [12-byte IV][ciphertext + tag]
 export async function encryptBinary(key, bytes, purpose) {
   const iv = randomBytes(12);
   const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad(purpose) }, key, bytes));
@@ -125,7 +125,7 @@ export async function unwrapKey(wrapped, secret) {
   return key;
 }
 
-// Kurtarma anahtarı: 32 karakter = 160 bit, karışmayan harflerle (I, L, O, U yok), 4'lü gruplar.
+// Recovery key: 32 chars = 160 bits, unambiguous alphabet (no I, L, O, U), groups of 4.
 const RK_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 export function newRecoveryKey() {

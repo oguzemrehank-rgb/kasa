@@ -1,4 +1,4 @@
-// 2 adımlı doğrulama kodları (TOTP, RFC 6238). Google Authenticator ile aynı kodları üretir.
+// Two-factor codes (TOTP, RFC 6238). Produces the same codes as Google Authenticator.
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -19,7 +19,7 @@ export function base32Decode(s) {
   return new Uint8Array(out);
 }
 
-// Düz anahtar ("JBSW Y3DP …") ya da otpauth://totp/... bağlantısı kabul eder.
+// Accepts a plain base32 secret or an otpauth://totp/... URI.
 export function parseOtp(input) {
   const s = String(input || '').trim();
   if (!s) return null;
@@ -28,7 +28,7 @@ export function parseOtp(input) {
     const m = s.match(/^otpauth:\/\/([^/?#]+)\/([^?#]*)(?:\?([^#]*))?/i);
     if (!m || m[1].toLowerCase() !== 'totp') return null;
     let label = m[2];
-    try { label = decodeURIComponent(label); } catch { /* olduğu gibi */ }
+    try { label = decodeURIComponent(label); } catch { /* keep as is */ }
     const p = new URLSearchParams(m[3] || '');
     cfg.secret = p.get('secret') || '';
     const alg = (p.get('algorithm') || 'SHA1').toUpperCase().replace('-', '');

@@ -1,4 +1,4 @@
-// Kasa durumu: kilit, kayıtlar, cihazdaki şifreli kopya ve GitHub ile eşitleme.
+// Vault state: lock, records, encrypted local copy and GitHub sync.
 
 import * as C from './crypto.js';
 import * as db from './db.js';
@@ -15,13 +15,13 @@ const HISTORY_MAX = 15;
 const CONTENT_KEYS = ['title', 'fields', 'notes', 'description', 'tags'];
 
 const S = {
-  conn: null, // { owner, repo, demo, token: şifreli }
-  env: null, // GitHub'daki vault.json'un içeriği (şifreli zarf)
-  sha: null, // zarfın GitHub'daki sürümü
-  pending: false, // GitHub'a gönderilmemiş değişiklik var mı
+  conn: null, // { owner, repo, demo, token: encrypted }
+  env: null, // contents of vault.json on GitHub (encrypted envelope)
+  sha: null, // GitHub blob sha of the envelope
+  pending: false, // local changes not yet pushed to GitHub
   repo: null,
-  dek: null, // veri anahtarı (sadece kilit açıkken bellekte)
-  data: null, // çözülmüş veri { v, records }
+  dek: null, // data key (in memory only while unlocked)
+  data: null, // decrypted data { v, records, meta }
   rev: 0,
   sealedRev: 0,
   persistedRev: 0,
@@ -51,7 +51,7 @@ export const isUnlocked = () => !!S.dek;
 export const hasRepo = () => !!S.repo;
 export const connection = () => (S.conn ? { owner: S.conn.owner, repo: S.conn.repo, demo: !!S.conn.demo } : null);
 
-// ---- Cihaz anahtarı: GitHub token'ını bu cihazda şifreli tutar (dışa aktarılamaz anahtar) ----
+// ---- Device key: keeps the GitHub token encrypted on this device (non-extractable key) ----
 
 async function deviceKey() {
   let key = await db.get('deviceKey');
@@ -79,7 +79,7 @@ function unwrapEnv(env, secret, mode) {
     : C.unwrapKey(env.keys.password, secret);
 }
 
-// ---- Başlatma ----
+// ---- Startup ----
 
 export async function init() {
   S.conn = (await db.get('conn')) || null;
@@ -94,7 +94,7 @@ export async function init() {
       const token = S.conn.token ? await openToken(S.conn.token) : null;
       S.repo = makeRepo(S.conn.owner, S.conn.repo, token);
     } catch {
-      S.repo = null; // token çözülemedi: ayarlardan yeniden girilmeli
+      S.repo = null; // token could not be decrypted: must be re-entered in settings
     }
   }
 }
@@ -104,7 +104,7 @@ async function persist() {
   S.persistedRev = S.sealedRev;
 }
 
-// Bellekteki veriyi şifreleyip zarfa koyar. Bu sırada veri değişirse tekrar dener.
+// Encrypts the in-memory data into the envelope; retries if the data changed meanwhile.
 async function seal() {
   for (;;) {
     const rev = S.rev;
@@ -123,7 +123,7 @@ function afterUnlock() {
   sync();
 }
 
-// ---- Kurulum ----
+// ---- Setup ----
 
 export async function checkRepo(owner, repo, token) {
   const r = makeRepo(owner, repo, token);
@@ -181,7 +181,7 @@ export async function connectVault({ owner, repo, token, repoObj, existing }, se
   afterUnlock();
 }
 
-// ---- Kilit ----
+// ---- Lock ----
 
 export async function unlock(secret, mode = 'password') {
   const tried = S.env.keys;
@@ -190,7 +190,7 @@ export async function unlock(secret, mode = 'password') {
     dek = await unwrapEnv(S.env, secret, mode);
   } catch (e) {
     if (!(e instanceof C.WrongSecretError)) throw e;
-    // Ana şifre başka bir cihazda değiştirilmiş olabilir: güncel anahtarlarla bir kez daha dene.
+    // The master password may have been changed on another device: retry once with the latest keys.
     let keys = S.env.keys !== tried ? S.env.keys : null;
     if (!keys && S.repo) {
       try {
@@ -200,18 +200,43 @@ export async function unlock(secret, mode = 'password') {
           checkEnv(renv);
           if (JSON.stringify(renv.keys) !== JSON.stringify(tried)) keys = renv.keys;
         }
-      } catch { /* çevrimdışı */ }
+      } catch { /* offline */ }
     }
     if (!keys) throw e;
     dek = await unwrapEnv({ keys }, secret, mode);
     S.env.keys = keys;
     await persist();
   }
+  await finishUnlock(dek);
+}
+
+async function finishUnlock(dek) {
   S.data = await C.decryptJSON(dek, S.env.data, 'data');
   S.data.records ||= {};
   S.dek = dek;
   S.rev = S.sealedRev = S.persistedRev = 0;
   afterUnlock();
+}
+
+// Biometric unlock: the data key is wrapped with a key derived from a passkey (WebAuthn PRF).
+// The wrapped copy stays on this device only.
+export async function wrapDataKey(kek) {
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', S.dek));
+  const box = await C.encryptBytes(kek, raw, 'bio');
+  raw.fill(0);
+  return box;
+}
+
+export async function unlockWithKey(kek, box) {
+  let raw;
+  try {
+    raw = await C.decryptBytes(kek, box, 'bio');
+  } catch {
+    throw new C.WrongSecretError();
+  }
+  const dek = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
+  raw.fill(0);
+  await finishUnlock(dek);
 }
 
 export async function lock() {
@@ -228,17 +253,17 @@ export async function lock() {
   S.data = null;
   fileCache.clear();
   emit('lock');
-  // Gönderilmemiş değişiklik varsa kilitledikten sonra da gönder (zarf zaten şifreli).
+  // Push pending changes even after locking (the envelope is already encrypted).
   if (S.pending && S.repo) {
     try {
       S.sha = await S.repo.write(VAULT, C.utf8(JSON.stringify(S.env)), S.sha, 'Kasa güncellendi');
       S.pending = false;
       await persist();
-    } catch { /* bir sonraki açılışta denenir */ }
+    } catch { /* retried on next unlock */ }
   }
 }
 
-// ---- Eşitleme ----
+// ---- Sync ----
 
 let syncPromise = null;
 let syncAgain = false;
@@ -271,7 +296,7 @@ async function syncOnce() {
         await push();
         break;
       } catch (e) {
-        if (!(e instanceof ConflictError) || i === 3) throw e; // çakışma: önce güncel hali çek, birleştir
+        if (!(e instanceof ConflictError) || i === 3) throw e; // conflict: pull the latest version and merge first
       }
     }
     setStatus(S.pending ? 'pending' : 'saved');
@@ -299,7 +324,7 @@ async function pull() {
   const remote = await S.repo.read(VAULT);
   if (!S.dek) return;
   if (!remote) {
-    // GitHub'daki dosya silinmiş ya da depo boşaltılmış: elimizdeki kopyayla yeniden oluştur.
+    // The file on GitHub was deleted or the repo emptied: recreate it from the local copy.
     S.sha = null;
     S.pending = true;
     return;
@@ -317,6 +342,9 @@ async function pull() {
   rdata.records ||= {};
   if (S.pending) {
     S.data.records = mergeRecords(S.data.records, rdata.records);
+    const lm = S.data.meta || {};
+    const rm = rdata.meta || {};
+    S.data.meta = { ...rm, ...lm, lastBackupAt: Math.max(lm.lastBackupAt || 0, rm.lastBackupAt || 0) };
     if ((env.keys.updatedAt || 0) > (S.env.keys.updatedAt || 0)) S.env.keys = env.keys;
     S.sha = remote.sha;
     S.rev++;
@@ -360,7 +388,7 @@ function commit() {
   }, 60);
 }
 
-// ---- Kayıtlar ----
+// ---- Records ----
 
 const now = () => Date.now();
 
@@ -380,12 +408,58 @@ export function create(type, fields) {
   return r;
 }
 
+// Adds many records with a single save (used by import).
+export function createMany(list) {
+  const t = now();
+  for (const fields of list) {
+    const r = {
+      id: uid(), type: 'account', stage: 'A', title: '', fields: [], notes: '', description: '', tags: [],
+      links: [], attachments: [], history: [], createdAt: t, updatedAt: t, ...fields,
+    };
+    S.data.records[r.id] = r;
+  }
+  if (list.length) commit();
+  return list.length;
+}
+
+export function approveMany(ids) {
+  const t = now();
+  let n = 0;
+  for (const id of ids) {
+    const r = get(id);
+    if (!r || r.deleted || r.stage !== 'A') continue;
+    Object.assign(r, { stage: 'B', approvedAt: t, updatedAt: t });
+    n++;
+  }
+  if (n) commit();
+  return n;
+}
+
+export function toggleFav(id) {
+  const r = get(id);
+  if (!r) return;
+  r.fav = !r.fav;
+  r.updatedAt = now();
+  commit();
+}
+
+export function markBackup() {
+  S.data.meta = { ...(S.data.meta || {}), lastBackupAt: now() };
+  commit();
+}
+
+// Last backup time, or the vault creation time if no backup was ever taken.
+export function backupInfo() {
+  const last = (S.data && S.data.meta && S.data.meta.lastBackupAt) || 0;
+  return { last, since: last || (S.env && S.env.createdAt) || now() };
+}
+
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 export function update(id, changes, { keepHistory = true } = {}) {
   const r = get(id);
   if (!r) return;
-  if (!Object.keys(changes).some((k) => !same(changes[k], r[k]))) return; // değişiklik yok
+  if (!Object.keys(changes).some((k) => !same(changes[k], r[k]))) return; // nothing changed
   if (keepHistory && CONTENT_KEYS.some((k) => k in changes && !same(changes[k], r[k]))) {
     const snap = { at: r.updatedAt };
     for (const k of CONTENT_KEYS) snap[k] = structuredClone(r[k]);
@@ -420,7 +494,7 @@ export async function purge(id) {
   if (!r) return;
   if ((r.attachments || []).length) needRepo();
   for (const a of r.attachments || []) await S.repo.remove(FILES + a.id + '.bin', 'Dosya silindi');
-  // Kaydın kimliği "silindi" işaretiyle kalır; böylece başka cihazdan geri gelmez.
+  // Keep a tombstone with the id so the record does not come back from another device.
   S.data.records[id] = { id, deleted: true, purged: true, updatedAt: now() };
   for (const o of live()) {
     if (o.links && o.links.includes(id)) {
@@ -455,7 +529,7 @@ export function unlink(a, b) {
   commit();
 }
 
-// ---- Dosyalar (her biri ayrı şifreli dosya olarak GitHub'da) ----
+// ---- Attachments (each one a separate encrypted file on GitHub) ----
 
 const fileCache = new Map();
 
@@ -503,7 +577,7 @@ export async function removeFile(id, attId) {
   commit();
 }
 
-// ---- Güvenlik ayarları ----
+// ---- Security settings ----
 
 export async function verifyPassword(pw) {
   await C.unwrapKey(S.env.keys.password, pw);
@@ -551,7 +625,7 @@ export async function forgetDevice() {
   await db.clear();
 }
 
-// ---- Yedek ----
+// ---- Backup ----
 
 export async function exportBackup(withFiles) {
   if (S.sealedRev !== S.rev) await seal();

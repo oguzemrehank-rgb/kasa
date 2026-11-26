@@ -1,4 +1,4 @@
-// Kayıt türleri ve hazır alanları. Her kayda istenirse ek alan da eklenebilir.
+// Record types and their default fields. Any record can get extra custom fields.
 
 export const TYPES = {
   account: {
@@ -41,7 +41,7 @@ function hostOf(v) {
   try { return u ? new URL(u).host : v; } catch { return v; }
 }
 
-// Listede başlığın altında görünecek kısa bilgi (gizli alanlar asla gösterilmez).
+// Short text shown under the title in lists (secret fields are never shown).
 export function subtitle(r) {
   for (const f of r.fields || []) if (f.value && (f.kind === 'text' || f.kind === 'email')) return f.value;
   for (const f of r.fields || []) if (f.value && f.kind === 'url') return hostOf(f.value);

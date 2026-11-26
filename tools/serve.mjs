@@ -1,4 +1,4 @@
-// Yerel deneme sunucusu: node tools/serve.mjs  →  http://localhost:8765/?demo
+// Local test server: node tools/serve.mjs  ->  http://localhost:8765/?demo
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';

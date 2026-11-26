@@ -1,5 +1,5 @@
-// GitHub deposunu dosya deposu olarak kullanır (REST "contents" API'si).
-// Sadece şifreli baytlar gönderilir. Her kayıt bir commit olur, yani GitHub geçmişi ayrıca yedek görevi görür.
+// Uses a GitHub repository as file storage (REST "contents" API).
+// Only encrypted bytes are sent. Every save is a commit, so the GitHub history doubles as a backup.
 
 import { toB64, fromB64 } from './crypto.js';
 import * as db from './db.js';
@@ -40,7 +40,7 @@ export class GitHubRepo {
     if (res.ok) return res.status === 204 ? null : res.json();
 
     let msg = '';
-    try { msg = (await res.json()).message || ''; } catch { /* gövde yok */ }
+    try { msg = (await res.json()).message || ''; } catch { /* no body */ }
     if (res.status === 401) throw new AuthError('GitHub erişim anahtarı (token) geçersiz ya da süresi dolmuş.');
     if (res.status === 404) throw new NotFoundError(msg || 'Bulunamadı');
     if (res.status === 409) throw new ConflictError(msg || 'Çakışma');
@@ -67,12 +67,12 @@ export class GitHubRepo {
     try {
       meta = await this.request('GET', this.contentPath(path));
     } catch (e) {
-      if (e instanceof NotFoundError) return null; // dosya yok ya da depo boş
+      if (e instanceof NotFoundError) return null; // file missing or repository empty
       throw e;
     }
     if (Array.isArray(meta)) throw new Error(`${path} bir klasör`);
     let b64 = meta.encoding === 'base64' ? meta.content : '';
-    // 1 MB üstü dosyalarda içerik gelmez; blob API'si 100 MB'a kadar verir.
+    // Files over 1 MB come without content; the blob API serves up to 100 MB.
     if (!b64) b64 = (await this.request('GET', `${this.base}/git/blobs/${meta.sha}`)).content;
     return { sha: meta.sha, bytes: fromB64(b64) };
   }
@@ -98,7 +98,7 @@ export class GitHubRepo {
   }
 }
 
-// Yerel deneme modu (?demo): GitHub yerine bu cihazdaki IndexedDB'yi "uzak depo" gibi kullanır.
+// Demo mode (?demo): uses IndexedDB on this device as the "remote" instead of GitHub.
 export class DemoRepo {
   constructor() {
     this.owner = 'demo';
